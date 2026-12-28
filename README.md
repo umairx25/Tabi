@@ -29,7 +29,27 @@ Demo: [YouTube walkthrough](https://www.youtube.com/watch?v=gLh0bX87wIg)
    - `tab-renamer.js` — Content script that prompts for and reapplies custom tab titles across page reloads.
    - `content.js` — On-demand script injected for full-page screenshot scrolling
 
-### Automated Extension Releases
+## Automated Extension Releases
+
+### How to Release with a Git Tag
+
+  1. Commit and push your changes first (tags point to a specific commit):
+   `` git add .``
+    ``git commit -m "Prepare v0.3.0 release"``
+    ``git push origin main``
+
+  2. Create and push a v* tag:
+    ``git tag v0.3.0``
+    ``git push origin v0.3.0``
+  (The workflow strips the v, sets "version": "0.3.0" in manifest.json, builds tabi-chrome.zip, creates a GitHub Release, and—if ENABLE_CHROME_PUBLISH is true—uploads & publishes
+  it to the Chrome Web Store.)
+  3. If you need to re-run or fix a tag before publishing:
+    ``# Delete local + remote tag, then re-tag on the new commit``
+   `` git tag -d v0.3.0``
+    ``git push origin :refs/tags/v0.3.0``
+    ``git tag v0.3.0``
+    ``git push origin v0.3.0``
+  (Or bump to v0.3.1—note that Chrome Web Store rejects uploading a zip with the same version number twice once it has been uploaded.)
 
   • Triggers: Pushing a tag matching v* (e.g., git tag v0.3.0 && git push origin v0.3.0) or running manually via workflow_dispatch.
   • build job: Syncs "version" in extension/manifest.json and extension/manifest.firefox.json from the tag, packages tabi-chrome.zip and tabi-firefox.xpi, uploads workflow
