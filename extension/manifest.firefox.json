@@ -1,0 +1,62 @@
+{
+  "manifest_version": 3,
+  "name": "Tabi",
+  "version": "0.2",
+  "description": "Tabi is a command bar for Firefox that allows you to rename tabs, search tabs and bookmarks, and use quick tools from one place.",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "windows",
+    "scripting",
+    "bookmarks",
+    "storage",
+    "clipboardWrite"
+  ],
+  "host_permissions": ["https://tabi-api-10z9.onrender.com/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": { "scripts": ["background.js"] },
+  "action": {
+    "browser_style": false,
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_popup": "popup.html",
+    "default_title": "Tabi"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [{
+    "resources": [
+      "popup.html",
+      "popup.js",
+      "style.css"
+    ],
+    "matches": ["<all_urls>"]
+  }],
+  "commands": {
+    "open-command-bar": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "Open Tabi Search"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "tabi@umairarham.dev",
+      "strict_min_version": "140.0"
+    }
+  }
+}

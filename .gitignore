@@ -5,3 +5,4 @@ venv
 .dev.vars
 .wrangler/
 python_modules/
+extension/dist/

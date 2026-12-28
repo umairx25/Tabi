@@ -174,9 +174,9 @@ if __name__ == "__main__":
 
 # Cloudflare Workers production entry point. Uvicorn remains available for
 # ordinary local development.
-try:
-    from workers import asgi
+# try:
+#     from workers import asgi
 
-    Default = asgi.entrypoint(app)
-except ImportError:
-    Default = None
+#     Default = asgi.entrypoint(app)
+# except ImportError:
+#     Default = None

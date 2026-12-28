@@ -1,0 +1,87 @@
+name: Release Chrome Extension
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to package/publish (e.g. 0.3.0)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: meta
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Sync manifest version
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("extension/manifest.json")
+          data = json.loads(path.read_text())
+          data["version"] = os.environ["VERSION"]
+          path.write_text(json.dumps(data, indent=2) + "\n")
+          PY
+
+      - name: Package Chrome extension
+        run: |
+          mkdir -p dist
+          (cd extension && zip -q -r ../dist/tabi-chrome.zip . \
+            -x 'dist/*' 'dist/**' 'build-firefox.sh' 'manifest.firefox.json' '*.DS_Store')
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabi-chrome
+          path: dist/tabi-chrome.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/tabi-chrome.zip
+          generate_release_notes: true
+
+  publish-chrome:
+    needs: build
+    runs-on: ubuntu-latest
+    if: ${{ vars.ENABLE_CHROME_PUBLISH == 'true' }}
+    steps:
+      - name: Download Chrome package
+        uses: actions/download-artifact@v4
+        with:
+          name: tabi-chrome
+          path: dist
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Upload and publish to Chrome Web Store
+        env:
+          EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: |
+          npx --yes chrome-webstore-upload-cli@latest upload \
+            --source dist/tabi-chrome.zip \
+            --auto-publish

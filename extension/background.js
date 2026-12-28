@@ -12,6 +12,32 @@ var left;
 var right;
 var height;
 const MAX_RECENT_TABS = 25;
+const RENAME_MENU_ID = "rename-tab-title";
+const RENAMED_TITLES_STORAGE_KEY = "renamedTabTitles";
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: RENAME_MENU_ID,
+      title: "Rename tab…",
+      contexts: ["page"],
+    });
+  });
+});
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== RENAME_MENU_ID || tab?.id === undefined) return;
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ["tab-renamer.js"],
+    });
+    await chrome.tabs.sendMessage(tab.id, { type: "prompt-for-tab-title" });
+  } catch (error) {
+    console.error("Could not open the rename dialog in this tab.", error);
+  }
+});
 
 async function rememberRecentTab(tabId) {
   if (!tabId) return;
@@ -31,103 +57,35 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   });
 });
 
-// Click on toolbar icon opens the search bar
-chrome.action.onClicked.addListener(async () => {
-  if (true) {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) {
-      console.warn("No active tab found");
-      return;
-    }
-
-    try {
-      // Try to toggle overlay directly
-      await chrome.tabs.sendMessage(tab.id, { type: "tabi_TOGGLE" });
-    } catch (err) {
-      console.warn("No content script, injecting now…", err);
-
-      try {
-        // Inject content script
-        await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          files: ["content.js"]
-        });
-
-        // Retry message after injection
-        await chrome.tabs.sendMessage(tab.id, { type: "tabi_TOGGLE" });
-      } catch (injectErr) {
-        console.warn("Injection also failed, opening fallback tab:", injectErr);
-
-        // Fallback: open a safe page (since injection is invalid on chrome:// pages)
-        chrome.tabs.create({ url: "https://google.com" }, (newTab) => {
-          chrome.tabs.onUpdated.addListener(function listener(tabId, info) {
-            if (tabId === newTab.id && info.status === "complete") {
-              chrome.tabs.onUpdated.removeListener(listener);
-
-              chrome.scripting.executeScript({
-                target: { tabId: newTab.id },
-                files: ["content.js"]
-              }, () => {
-                chrome.tabs.sendMessage(newTab.id, { type: "tabi_TOGGLE" });
-              });
-            }
-          });
-        });
-      }
-    }
-  }
-});
-
-
 chrome.commands.onCommand.addListener(async (command) => {
   if (command === "open-command-bar") {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) {
-      console.warn("No active tab found");
-      return;
-    }
-
-    try {
-      // Try to toggle overlay directly
-      await chrome.tabs.sendMessage(tab.id, { type: "tabi_TOGGLE" });
-    } catch (err) {
-      console.warn("No content script, injecting now…", err);
-
-      try {
-        // Inject content script
-        await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          files: ["content.js"]
-        });
-
-        // Retry message after injection
-        await chrome.tabs.sendMessage(tab.id, { type: "tabi_TOGGLE" });
-      } catch (injectErr) {
-        console.warn("Injection also failed, opening fallback tab:", injectErr);
-
-        // Fallback: open a safe page
-        chrome.tabs.create({ url: "https://google.com" }, (newTab) => {
-          chrome.tabs.onUpdated.addListener(function listener(tabId, info) {
-            if (tabId === newTab.id && info.status === "complete") {
-              chrome.tabs.onUpdated.removeListener(listener);
-
-              chrome.scripting.executeScript({
-                target: { tabId: newTab.id },
-                files: ["content.js"]
-              }, () => {
-                chrome.tabs.sendMessage(newTab.id, { type: "tabi_TOGGLE" });
-              });
-            }
-          });
-        });
-      }
-    }
+    await chrome.action.openPopup();
   }
 });
 
 
 // Switch to browser window when message is received from popup.js
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "get-renamed-title" && typeof msg.url === "string") {
+    chrome.storage.local.get(RENAMED_TITLES_STORAGE_KEY).then((result) => {
+      sendResponse({ title: result[RENAMED_TITLES_STORAGE_KEY]?.[msg.url] ?? null });
+    });
+    return true;
+  }
+
+  if (
+    msg.type === "save-renamed-title" &&
+    typeof msg.url === "string" &&
+    typeof msg.title === "string"
+  ) {
+    chrome.storage.local.get(RENAMED_TITLES_STORAGE_KEY).then((result) => {
+      const titles = result[RENAMED_TITLES_STORAGE_KEY] ?? {};
+      titles[msg.url] = msg.title;
+      return chrome.storage.local.set({ [RENAMED_TITLES_STORAGE_KEY]: titles });
+    }).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
   if (msg.type === "TABI_CAPTURE_VISIBLE") {
     (async () => {
       try {
@@ -143,6 +101,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
       }
     })();
+    return true;
+  }
+
+  if (msg.type === "SWITCH_TAB_BY_ID" && msg.tabId) {
+    (async () => {
+      await chrome.tabs.update(msg.tabId, { active: true });
+      if (msg.windowId) {
+        await chrome.windows.update(msg.windowId, { focused: true });
+      }
+      sendResponse({ success: true });
+    })().catch(error => {
+      sendResponse({
+        success: false,
+        error: error?.message || "Failed to switch tab",
+      });
+    });
     return true;
   }
 

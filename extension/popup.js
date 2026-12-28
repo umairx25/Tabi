@@ -10,6 +10,7 @@ const searchBar = document.querySelector(".search-bar");
 const filterButton = document.getElementById("filter-button");
 const filterMenu = document.getElementById("filter-menu");
 const BACKEND_URL = "https://tabi-api-10z9.onrender.com";
+const IS_FIREFOX = /Firefox\//.test(navigator.userAgent);
 
 const MAX_VISIBLE_RESULTS = 5;
 const DEFAULT_FILTER = "all";
@@ -20,7 +21,7 @@ const FILTERS = [
   { value: "bookmark", label: "Bookmarks", icon: "fa-bookmark" },
   { value: "tool", label: "Tools", icon: "fa-screwdriver-wrench" },
   { value: "web", label: "Web", icon: "fa-magnifying-glass" },
-  { value: "ai", label: "Ask AI", icon: "fa-wand-magic-sparkles" },
+  { value: "ai", label: "Actions", icon: "fa-wand-magic-sparkles" },
 ];
 
 const SECTION_META = {
@@ -28,9 +29,9 @@ const SECTION_META = {
   tab: { label: "Open Tabs", icon: "fa-globe" },
   bookmark: { label: "Bookmarks", icon: "fa-bookmark" },
   tool: { label: "Tools", icon: "fa-screwdriver-wrench" },
-  chrome: { label: "Chrome", icon: "fa-compass" },
+  chrome: { label: IS_FIREFOX ? "Firefox" : "Chrome", icon: "fa-compass" },
   web: { label: "Web Search", icon: "fa-magnifying-glass" },
-  ai: { label: "Ask AI", icon: "fa-wand-magic-sparkles" },
+  ai: { label: "Actions", icon: "fa-wand-magic-sparkles" },
 };
 
 const TOOL_DESTINATIONS = [
@@ -49,13 +50,6 @@ const TOOL_DESTINATIONS = [
     action: "qr_generator",
   },
   {
-    label: "Remove Background",
-    url: "",
-    terms: ["remove background", "remove bg", "background remover", "transparent background", "image cutout"],
-    icon: "fa-scissors",
-    action: "remove_background",
-  },
-  {
     label: "Word Counter",
     url: "",
     terms: ["word count", "word counter", "character count", "characters", "sentence count", "sentences"],
@@ -69,9 +63,60 @@ const TOOL_DESTINATIONS = [
     icon: "fa-camera",
     action: "full_page_screenshot",
   },
+  {
+    label: "Tab Group Settings",
+    url: "",
+    terms: ["tab group settings", "tab groups", "groups", "settings", "organize settings"],
+    icon: "fa-sliders",
+    action: "tab_group_settings",
+  },
+  {
+    label: "Help",
+    url: "",
+    terms: ["help", "guide", "how to", "features", "about", "shortcuts", "?"],
+    icon: "fa-circle-question",
+    action: "help_page",
+  },
 ];
 
-const CHROME_DESTINATIONS = [
+const BROWSER_DESTINATIONS = IS_FIREFOX ? [
+  {
+    label: "Settings",
+    url: "about:preferences",
+    terms: ["settings", "prefs", "preferences", "firefox settings"],
+    icon: "fa-gear",
+  },
+  {
+    label: "Downloads",
+    url: "about:downloads",
+    terms: ["downloads", "download"],
+    icon: "fa-download",
+  },
+  {
+    label: "Add-ons",
+    url: "about:addons",
+    terms: ["extensions", "addons", "plugins"],
+    icon: "fa-puzzle-piece",
+  },
+  {
+    label: "Passwords",
+    url: "about:logins",
+    terms: ["passwords", "password manager", "saved passwords", "logins"],
+    icon: "fa-key",
+  },
+  {
+    label: "Privacy Settings",
+    url: "about:preferences#privacy",
+    terms: ["privacy", "clear cache", "clear browsing data", "cookies"],
+    icon: "fa-user-shield",
+  },
+  {
+    label: "Advanced Configuration",
+    url: "about:config",
+    terms: ["config", "configuration", "advanced settings"],
+    icon: "fa-sliders",
+  },
+] : [
   {
     label: "Settings",
     url: "chrome://settings/",
@@ -133,13 +178,12 @@ let visibleResults = [];
 let selectedIndex = 0;
 let activeFilter = DEFAULT_FILTER;
 let lastPointerSelectionAt = 0;
-let renameState = null;
-let removeBgResultUrl = "";
-let removeBgPasteController = null;
 let screenshotResultUrl = "";
 let activeScreenshotCaptureId = "";
 const currencyCache = new Map();
 const currencyRequests = new Map();
+
+if (window.top === window.self || IS_FIREFOX) input?.focus();
 
 function normalize(value = "") {
   return value
@@ -158,23 +202,33 @@ function getDomain(url = "") {
   }
 }
 
-function normalizeUrlForAlias(url = "") {
-  try {
-    const parsed = new URL(url);
-    parsed.hash = "";
-    return parsed.href;
-  } catch {
-    return url;
-  }
-}
-
 function getDirectUrl(value = "") {
   const trimmed = value.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return "";
+  if (!trimmed) return "";
+
+  const hasHttpScheme = /^https?:\/\//i.test(trimmed);
+  if (!hasHttpScheme && /\s/.test(trimmed)) return "";
 
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(hasHttpScheme ? trimmed : `https://${trimmed}`);
     if (!parsed.hostname || parsed.hostname.includes(" ")) return "";
+
+    if (!hasHttpScheme) {
+      const hostname = parsed.hostname.toLowerCase();
+      const labels = hostname.replace(/\.$/, "").split(".");
+      const isLocalhost = hostname === "localhost";
+      const isIpv6 = hostname.startsWith("[") && hostname.endsWith("]");
+      const isValidDomain = labels.length > 1 && labels.every(label =>
+        label.length > 0
+        && label.length <= 63
+        && !label.startsWith("-")
+        && !label.endsWith("-")
+        && /^[a-z\d-]+$/i.test(label)
+      );
+
+      if (!isLocalhost && !isIpv6 && !isValidDomain) return "";
+    }
+
     return parsed.href;
   } catch {
     return "";
@@ -198,8 +252,6 @@ function matchesQuery(result, query) {
     result.url,
     result.domain,
     result.section,
-    result.originalTitle,
-    result.alias,
     ...(result.terms || []),
   ].map(normalize).join(" ");
 
@@ -252,6 +304,8 @@ function getFilterSections(query = "") {
 }
 
 function groupResults(query) {
+  if (activeFilter === "all" && !query) return [];
+
   const sections = getFilterSections(query);
   const candidates = [];
   const smartResult = getSmartResult(query);
@@ -268,7 +322,6 @@ function groupResults(query) {
 
   const hasLocalResults = candidates.some(result => result.section !== "web");
   const shouldShowWeb = query && (activeFilter === "all" || activeFilter === "web");
-  const shouldShowAi = query && (activeFilter === "all" || activeFilter === "ai");
 
   if (shouldShowWeb) {
     const directUrl = getDirectUrl(query);
@@ -283,16 +336,64 @@ function groupResults(query) {
     });
   }
 
-  if (shouldShowAi) {
+  if (activeFilter === "ai") {
+    candidates.push(
+      {
+        id: "ai:search",
+        section: "ai",
+        action: "browser_action_search",
+        label: query ? `Find / Switch Tab: "${query}"` : "Find / Switch Tab",
+        url: "",
+        domain: "Switch to the best matching open tab",
+        icon: "fa-magnifying-glass",
+        prompt: query,
+        score: 1000,
+      },
+      {
+        id: "ai:close",
+        section: "ai",
+        action: "browser_action_close",
+        label: query ? `Close Tabs: "${query}"` : "Close Tabs",
+        url: "",
+        domain: "Close open tabs matching your query",
+        icon: "fa-xmark",
+        prompt: query,
+        score: 990,
+      },
+      {
+        id: "ai:organize",
+        section: "ai",
+        action: "browser_action_organize",
+        label: "Organize Tabs",
+        url: "",
+        domain: "Review ungrouped tabs and distribute into your target groups",
+        icon: "fa-layer-group",
+        prompt: query,
+        score: 980,
+      },
+      {
+        id: "ai:settings",
+        section: "ai",
+        action: "tab_group_settings",
+        label: "Tab Group Settings",
+        url: "",
+        domain: "Choose which tab groups Tabi organizes into",
+        icon: "fa-sliders",
+        prompt: query,
+        score: 970,
+      }
+    );
+  } else if (query && activeFilter === "all") {
     candidates.push({
       id: `ai:${query}`,
       section: "ai",
-      label: `Ask AI: "${query}"`,
+      action: "open_browser_actions",
+      label: `Actions: "${query}"`,
       url: "",
-      domain: "Use Tabi AI actions",
+      domain: "Find, close, or organize tabs",
       icon: "fa-wand-magic-sparkles",
       prompt: query,
-      score: activeFilter === "ai" ? 1000 : 430,
+      score: 430,
     });
   }
 
@@ -315,7 +416,6 @@ function flattenGroups(groups) {
 function renderResults() {
   if (!results || !searchBar) return;
 
-  cleanupRemoveBgPanel();
   cleanupScreenshotPanel();
 
   const query = input.value.trim();
@@ -340,15 +440,7 @@ function renderResults() {
       const index = flatIndex++;
       const selected = index === selectedIndex ? " is-selected" : "";
       const icon = item.icon || meta.icon;
-      const canRename = canRenameResult(item);
-      const titleContent = `
-        <span class="result-title-text">${escapeHtml(item.label)}</span>
-        ${canRename ? `
-          <button class="rename-tab-button" type="button" data-index="${index}" title="Rename tab" aria-label="Rename ${escapeHtml(item.label)}">
-            <i class="fa-solid fa-pencil"></i>
-          </button>
-        ` : ""}
-      `;
+      const titleContent = `<span class="result-title-text">${escapeHtml(item.label)}</span>`;
       return `
         <div class="result-row${selected}" data-index="${index}" role="button">
           <span class="result-main">
@@ -382,7 +474,6 @@ function renderResults() {
     });
     row.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
-      if (event.target.closest(".rename-tab-button")) return;
       event.preventDefault();
       lastPointerSelectionAt = Date.now();
       selectedIndex = Number(row.dataset.index);
@@ -390,23 +481,9 @@ function renderResults() {
     });
     row.addEventListener("click", event => {
       event.preventDefault();
-      if (event.target.closest(".rename-tab-button")) return;
       if (Date.now() - lastPointerSelectionAt < 500) return;
       selectedIndex = Number(row.dataset.index);
       selectCurrentResult();
-    });
-  });
-
-  results.querySelectorAll(".rename-tab-button").forEach(button => {
-    button.addEventListener("pointerdown", event => {
-      event.preventDefault();
-      event.stopPropagation();
-    });
-    button.addEventListener("click", event => {
-      event.preventDefault();
-      event.stopPropagation();
-      const result = visibleResults[Number(button.dataset.index)];
-      enterRenameMode(result);
     });
   });
 
@@ -426,12 +503,9 @@ function updatePanelShape(hasResults = visibleResults.length > 0) {
 
 function getActionLabel(item) {
   if (item.section === "tab" || item.section === "recent") return "Switch";
-  if (item.section === "ai") return "Ask";
+  if (item.action === "browser_action_search" || item.action === "browser_action_close") return "Run";
+  if (item.section === "ai") return "Open";
   return "Open";
-}
-
-function canRenameResult(item) {
-  return item?.section === "tab" || item?.section === "recent";
 }
 
 async function getRecentIds() {
@@ -439,42 +513,26 @@ async function getRecentIds() {
   return recentTabIds;
 }
 
-async function getTabAliases() {
-  const { tabAliasesByUrl = {} } = await chrome.storage.local.get("tabAliasesByUrl");
-  return tabAliasesByUrl;
-}
-
 async function getTabResults() {
   const tabs = await chrome.tabs.query({});
   const recentIds = await getRecentIds();
-  const aliases = await getTabAliases();
   const recentRank = new Map(recentIds.map((id, index) => [id, index]));
 
   return tabs
     .filter(tab => tab.id && tab.url)
-    .map(tab => {
-      const aliasKey = normalizeUrlForAlias(tab.url);
-      const aliasRecord = aliases[aliasKey];
-      const alias = aliasRecord?.alias || "";
-      const originalTitle = aliasRecord?.originalTitle || tab.title || "";
-
-      return {
-        id: `tab:${tab.id}`,
-        tabId: tab.id,
-        windowId: tab.windowId,
-        section: "tab",
-        label: alias || tab.title || getDomain(tab.url) || "Untitled Tab",
-        originalTitle,
-        alias,
-        aliasKey,
-        url: tab.url,
-        domain: alias ? `${originalTitle || getDomain(tab.url)} · ${getDomain(tab.url)}` : getDomain(tab.url),
-        terms: [alias, originalTitle, tab.title, tab.url, getDomain(tab.url)],
-        icon: "fa-globe",
-        recentRank: recentRank.has(tab.id) ? recentRank.get(tab.id) : 1000,
-        lastAccessed: tab.lastAccessed || 0,
-      };
-    })
+    .map(tab => ({
+      id: `tab:${tab.id}`,
+      tabId: tab.id,
+      windowId: tab.windowId,
+      section: "tab",
+      label: tab.title || getDomain(tab.url) || "Untitled Tab",
+      url: tab.url,
+      domain: getDomain(tab.url),
+      terms: [tab.title, tab.url, getDomain(tab.url)],
+      icon: "fa-globe",
+      recentRank: recentRank.has(tab.id) ? recentRank.get(tab.id) : 1000,
+      lastAccessed: tab.lastAccessed || 0,
+    }))
     .sort((a, b) => {
       if (a.recentRank !== b.recentRank) return a.recentRank - b.recentRank;
       return b.lastAccessed - a.lastAccessed;
@@ -510,7 +568,7 @@ async function getBookmarkResults() {
 }
 
 function getChromeResults() {
-  return CHROME_DESTINATIONS.map(destination => ({
+  return BROWSER_DESTINATIONS.map(destination => ({
     id: `chrome:${destination.url}`,
     section: "chrome",
     label: destination.label,
@@ -539,9 +597,10 @@ function getToolSubtitle(destination) {
   const subtitles = {
     color_picker: "Native eyedropper",
     qr_generator: "Generate and download QR codes",
-    remove_background: "Remove an image background",
     word_counter: "Count words, characters, and sentences",
     full_page_screenshot: "Capture the full page as PNG",
+    tab_group_settings: "Configure target tab groups for Organize",
+    help_page: "How Tabi works and all available features",
   };
 
   return subtitles[destination.action] || "";
@@ -570,13 +629,39 @@ async function loadResults() {
   renderResults();
 }
 
+function closePopup() {
+  if (window.top === window.self) {
+    window.close();
+  } else {
+    window.parent.postMessage({ type: "TABI_CLOSE" }, "*");
+  }
+}
+
 async function selectCurrentResult() {
   const result = visibleResults[selectedIndex];
   if (!result) return;
 
   if (result.section === "tab" || result.section === "recent") {
-    await chrome.windows.update(result.windowId, { focused: true });
-    await chrome.tabs.update(result.tabId, { active: true });
+    await chrome.runtime.sendMessage({
+      type: "SWITCH_TAB_BY_ID",
+      tabId: result.tabId,
+      windowId: result.windowId,
+    });
+  } else if (result.action === "open_browser_actions") {
+    setActiveFilter("ai");
+    return;
+  } else if (result.action === "browser_action_search") {
+    await executeBrowserActionSearch(result.prompt || input.value.trim());
+    return;
+  } else if (result.action === "browser_action_close") {
+    await executeBrowserActionClose(result.prompt || input.value.trim());
+    return;
+  } else if (result.action === "browser_action_organize") {
+    await showOrganizeTabsPanel();
+    return;
+  } else if (result.action === "tab_group_settings") {
+    await showTabGroupSettingsPanel();
+    return;
   } else if (result.section === "ai") {
     await executeAiCommand(result.prompt || input.value.trim());
     return;
@@ -586,123 +671,31 @@ async function selectCurrentResult() {
   } else if (result.action === "qr_generator") {
     await showQrGenerator();
     return;
-  } else if (result.action === "remove_background") {
-    showRemoveBackgroundPanel();
-    return;
   } else if (result.action === "word_counter") {
     showWordCounter();
     return;
   } else if (result.action === "full_page_screenshot") {
     showFullPageScreenshotPanel();
     return;
+  } else if (result.action === "help_page") {
+    showHelpPanel();
+    return;
   } else if (result.action === "smart_result") {
     showSmartResult(result.smart);
     return;
   } else {
-    await chrome.tabs.create({ url: result.url, active: true });
-  }
-
-  window.parent.postMessage({ type: "TABI_CLOSE" }, "*");
-}
-
-function enterRenameMode(result) {
-  if (!canRenameResult(result)) return;
-
-  renameState = {
-    tabId: result.tabId,
-    windowId: result.windowId,
-    url: result.url,
-    aliasKey: result.aliasKey || normalizeUrlForAlias(result.url),
-    originalTitle: result.originalTitle || result.label,
-    previousQuery: input.value,
-  };
-
-  input.value = result.alias || result.label;
-  input.placeholder = "Rename tab...";
-  filterMenu.hidden = true;
-  searchBar.classList.add("is-renaming");
-  selectedIndex = 0;
-  renderRenamePanel(result);
-  input.focus();
-  input.select();
-}
-
-function renderRenamePanel(result) {
-  updatePanelShape(true);
-  results.style.display = "block";
-  results.innerHTML = `
-    <section class="rename-panel" aria-label="Rename tab">
-      <div class="rename-current">
-        <span class="result-glyph tab"><i class="fa-solid fa-pencil"></i></span>
-        <span class="rename-current-copy">
-          <span class="rename-label">Rename Tab</span>
-          <span class="rename-title">${escapeHtml(result.originalTitle || result.label)}</span>
-        </span>
-      </div>
-      <div class="rename-help">Type a new tab title and press Enter. Clear the input to remove the custom name.</div>
-    </section>
-  `;
-}
-
-async function commitRename() {
-  if (!renameState) return;
-
-  const alias = input.value.trim();
-  const { tabAliasesByUrl = {} } = await chrome.storage.local.get("tabAliasesByUrl");
-  const existingAlias = tabAliasesByUrl[renameState.aliasKey];
-  const originalTitle = existingAlias?.originalTitle || renameState.originalTitle;
-
-  if (alias) {
-    tabAliasesByUrl[renameState.aliasKey] = {
-      alias,
-      originalTitle,
-      updatedAt: Date.now(),
-    };
-  } else {
-    delete tabAliasesByUrl[renameState.aliasKey];
-  }
-
-  await chrome.storage.local.set({ tabAliasesByUrl });
-  await applyAliasToTab(renameState.tabId, alias, originalTitle);
-
-  const message = alias ? "Tab renamed." : "Custom name removed.";
-  renameState = null;
-  searchBar.classList.remove("is-renaming");
-  input.placeholder = "Search tabs, bookmarks, or the web...";
-  input.value = "";
-  await loadResults();
-  setStatus(message);
-}
-
-function cancelRename() {
-  const previousQuery = renameState?.previousQuery || "";
-  renameState = null;
-  searchBar.classList.remove("is-renaming");
-  input.placeholder = "Search tabs, bookmarks, or the web...";
-  input.value = previousQuery;
-  renderResults();
-}
-
-async function applyAliasToTab(tabId, alias, originalTitle = "") {
-  const message = {
-    type: "TABI_APPLY_ALIAS",
-    alias,
-    originalTitle,
-  };
-
-  try {
-    await chrome.tabs.sendMessage(tabId, message);
-  } catch (error) {
     try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ["content.js"],
-      });
-      await chrome.tabs.sendMessage(tabId, message);
-    } catch (injectError) {
-      console.warn("Failed to apply tab alias:", injectError || error);
+      await chrome.tabs.create({ url: result.url, active: true });
+    } catch (error) {
+      const message = IS_FIREFOX && result.url.startsWith("about:")
+        ? `Firefox blocks extensions from opening ${result.url}. Open it from Firefox's address bar.`
+        : error?.message || (IS_FIREFOX ? "Firefox couldn't open this page." : "Couldn't open this page.");
+      setStatus(message, false, true);
+      return;
     }
   }
+
+  closePopup();
 }
 
 async function openNativeColorPicker() {
@@ -923,114 +916,43 @@ async function showQrGenerator() {
   qrInput.select();
 }
 
-function showRemoveBackgroundPanel() {
-  cleanupRemoveBgPanel();
-  revokeRemoveBgResultUrl();
+function showHelpPanel() {
   searchBar.style.borderRadius = "30px 30px 0 0";
   filterMenu.hidden = true;
   results.style.display = "block";
   results.innerHTML = `
-    <section class="tool-panel remove-bg-panel" aria-label="Remove background">
+    <section class="tool-panel help-panel" aria-label="Tabi Help">
       <div class="tool-panel-header">
-        <span class="result-glyph tool"><i class="fa-solid fa-scissors"></i></span>
+        <span class="result-glyph tool"><i class="fa-solid fa-circle-question"></i></span>
         <span>
-          <span class="tool-panel-title">Remove Background</span>
-          <span class="tool-panel-subtitle">Upload or paste an image</span>
+          <span class="tool-panel-title">About Tabi</span>
+          <span class="tool-panel-subtitle">Fast command bar for tabs, bookmarks, and quick tools</span>
         </span>
       </div>
-      <label class="upload-dropzone" id="remove-bg-dropzone" for="remove-bg-input" tabindex="0">
-        <input id="remove-bg-input" type="file" accept="image/*" hidden>
-        <span class="upload-icon"><i class="fa-regular fa-image"></i></span>
-        <span>
-          <span class="upload-title">Choose Image</span>
-          <span class="upload-subtitle">PNG, JPEG, or WebP. You can also paste an image here.</span>
-        </span>
-      </label>
-      <div class="remove-bg-preview" id="remove-bg-preview" hidden></div>
-      <div class="tool-actions">
-        <button class="tool-button" id="remove-bg-run" type="button" disabled><i class="fa-solid fa-wand-magic-sparkles"></i>Remove BG</button>
-        <button class="tool-button" id="remove-bg-download" type="button" disabled><i class="fa-solid fa-download"></i>Download PNG</button>
+      <div class="help-list">
+        <div class="help-item">
+          <strong>Search &amp; Switch</strong>
+          <span>Type to search open tabs, bookmarks, or browser pages. Press Enter to switch or open.</span>
+        </div>
+        <div class="help-item">
+          <strong>Actions (Wand)</strong>
+          <span>Pick <em>Actions</em> to find a tab, close matching tabs, or organize ungrouped tabs into your target groups.</span>
+        </div>
+        <div class="help-item">
+          <strong>Tab Group Settings</strong>
+          <span>Customize which groups Organize distributes ungrouped tabs into—existing groups stay untouched.</span>
+        </div>
+        <div class="help-item">
+          <strong>Quick Tools &amp; Evaluators</strong>
+          <span>Color Picker, QR Code, Word Counter, Full Page Screenshot, plus inline math (<code>2+2</code>), units (<code>10km to mi</code>), and currency (<code>100 usd to eur</code>).</span>
+        </div>
+        <div class="help-item">
+          <strong>Rename Tabs</strong>
+          <span>Right-click any webpage → <em>Rename tab…</em> to set a custom title that persists across reloads.</span>
+        </div>
       </div>
     </section>
   `;
-
-  let selectedFile = null;
-  const fileInput = document.getElementById("remove-bg-input");
-  const dropzone = document.getElementById("remove-bg-dropzone");
-  const preview = document.getElementById("remove-bg-preview");
-  const runButton = document.getElementById("remove-bg-run");
-  const downloadButton = document.getElementById("remove-bg-download");
-
-  const setSelectedFile = file => {
-    if (!file?.type?.startsWith("image/")) {
-      showRemoveBgMessage(preview, "Upload or paste an image file.", true);
-      selectedFile = null;
-      runButton.disabled = true;
-      return;
-    }
-
-    selectedFile = file;
-    revokeRemoveBgResultUrl();
-    runButton.disabled = false;
-    downloadButton.disabled = true;
-    const previewUrl = URL.createObjectURL(file);
-    preview.hidden = false;
-    preview.innerHTML = `
-      <img src="${previewUrl}" alt="">
-      <span>
-        <span class="tool-panel-title">${escapeHtml(file.name || "Pasted image")}</span>
-        <span class="tool-panel-subtitle">${formatFileSize(file.size)}</span>
-      </span>
-    `;
-    preview.querySelector("img")?.addEventListener("load", () => URL.revokeObjectURL(previewUrl), { once: true });
-  };
-
-  fileInput.addEventListener("change", () => setSelectedFile(fileInput.files?.[0]));
-  dropzone.addEventListener("keydown", event => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      fileInput.click();
-    }
-  });
-  dropzone.addEventListener("paste", event => {
-    const file = getImageFromClipboard(event.clipboardData);
-    if (!file) return;
-    event.preventDefault();
-    setSelectedFile(file);
-  });
-  removeBgPasteController = new AbortController();
-  document.addEventListener("paste", function pasteListener(event) {
-    if (!results.contains(dropzone)) {
-      cleanupRemoveBgPanel();
-      return;
-    }
-    const file = getImageFromClipboard(event.clipboardData);
-    if (!file) return;
-    event.preventDefault();
-    setSelectedFile(file);
-  }, { signal: removeBgPasteController.signal });
-
-  runButton.addEventListener("click", async () => {
-    if (!selectedFile) return;
-    await removeBackground(selectedFile, preview, runButton, downloadButton);
-  });
-  downloadButton.addEventListener("click", () => {
-    if (!removeBgResultUrl) return;
-    const link = document.createElement("a");
-    link.download = getRemovedBgFilename(selectedFile?.name);
-    link.href = removeBgResultUrl;
-    link.click();
-  });
-
-  dropzone.focus();
-}
-
-function cleanupRemoveBgPanel() {
-  if (removeBgPasteController) {
-    removeBgPasteController.abort();
-    removeBgPasteController = null;
-  }
-  revokeRemoveBgResultUrl();
 }
 
 function cleanupScreenshotPanel() {
@@ -1042,89 +964,6 @@ function revokeScreenshotResultUrl() {
   if (!screenshotResultUrl) return;
   URL.revokeObjectURL(screenshotResultUrl);
   screenshotResultUrl = "";
-}
-
-async function removeBackground(file, preview, runButton, downloadButton) {
-  runButton.disabled = true;
-  downloadButton.disabled = true;
-  showRemoveBgMessage(preview, "Removing background...", false, true);
-
-  const formData = new FormData();
-  formData.append("image", file, file.name || "image.png");
-
-  try {
-    const response = await fetch(`${BACKEND_URL}/remove-background`, {
-      method: "POST",
-      body: formData,
-    });
-
-    if (!response.ok) {
-      const error = await readApiError(response);
-      showRemoveBgMessage(preview, error || "Background removal failed.", true);
-      return;
-    }
-
-    const blob = await response.blob();
-    revokeRemoveBgResultUrl();
-    removeBgResultUrl = URL.createObjectURL(blob);
-    preview.hidden = false;
-    preview.innerHTML = `
-      <img src="${removeBgResultUrl}" alt="">
-      <span>
-        <span class="tool-panel-title">Background Removed</span>
-        <span class="tool-panel-subtitle">${formatFileSize(blob.size)} PNG ready to download</span>
-      </span>
-    `;
-    downloadButton.disabled = false;
-  } catch (error) {
-    console.error("Remove background failed:", error);
-    showRemoveBgMessage(preview, "Background removal failed.", true);
-  } finally {
-    runButton.disabled = false;
-  }
-}
-
-function getImageFromClipboard(clipboardData) {
-  const items = Array.from(clipboardData?.items || []);
-  const imageItem = items.find(item => item.type.startsWith("image/"));
-  return imageItem?.getAsFile() || null;
-}
-
-async function readApiError(response) {
-  try {
-    const data = await response.json();
-    if (typeof data.error === "string") return data.error;
-    return JSON.stringify(data.error || data);
-  } catch {
-    return response.statusText;
-  }
-}
-
-function showRemoveBgMessage(container, message, isError = false, isLoading = false) {
-  container.hidden = false;
-  container.innerHTML = `
-    <div class="status-message ${isError ? "is-error" : ""}">
-      <span>${escapeHtml(message)}</span>
-      ${isLoading ? `<div class="progress"><div class="progress-value"></div></div>` : ""}
-    </div>
-  `;
-}
-
-function revokeRemoveBgResultUrl() {
-  if (!removeBgResultUrl) return;
-  URL.revokeObjectURL(removeBgResultUrl);
-  removeBgResultUrl = "";
-}
-
-function getRemovedBgFilename(filename = "image") {
-  const base = filename.replace(/\.[^.]+$/, "") || "image";
-  return `${base}-no-bg.png`;
-}
-
-function formatFileSize(bytes = 0) {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
 }
 
 function showWordCounter() {
@@ -2101,6 +1940,444 @@ function setStatus(message, isLoading = false, isError = false) {
   }, 2500);
 }
 
+const TARGET_TAB_GROUPS_STORAGE_KEY = "targetTabGroups";
+const DEFAULT_TARGET_TAB_GROUPS = [
+  "Work & Dev",
+  "Docs & Research",
+  "Shopping",
+  "Video & Media",
+  "Social",
+  "News & Reading",
+];
+
+const TOPIC_KEYWORDS = {
+  work: ["github", "gitlab", "bitbucket", "jira", "linear", "figma", "vercel", "netlify", "aws", "console", "dashboard", "localhost", "127.0.0.1", "slack", "notion", "calendar", "mail", "gmail", "outlook"],
+  dev: ["github", "gitlab", "stackoverflow", "stackexchange", "npm", "pypi", "crates", "localhost", "127.0.0.1", "mdn", "developer", "api", "terminal", "code", "docker", "kubernetes", "react", "python", "typescript"],
+  docs: ["docs", "documentation", "readme", "wiki", "wikipedia", "guide", "tutorial", "reference", "mdn", "arxiv", "scholar", "research", "paper", "manual"],
+  research: ["wiki", "wikipedia", "arxiv", "scholar", "research", "paper", "study", "docs", "documentation", "search", "google"],
+  shopping: ["amazon", "ebay", "etsy", "walmart", "target", "bestbuy", "shopify", "shop", "store", "cart", "checkout", "price", "buy", "order", "deal"],
+  video: ["youtube", "youtu.be", "twitch", "vimeo", "netflix", "hulu", "disney", "primevideo", "video", "watch", "stream", "music", "spotify"],
+  media: ["youtube", "twitch", "spotify", "soundcloud", "netflix", "podcast", "music", "audio", "video", "stream"],
+  social: ["reddit", "twitter", "x.com", "instagram", "facebook", "linkedin", "threads", "mastodon", "bluesky", "discord", "tiktok"],
+  news: ["news", "bbc", "cnn", "nytimes", "reuters", "apnews", "theverge", "techcrunch", "hacker news", "ycombinator", "medium", "substack", "blog", "article"],
+  reading: ["medium", "substack", "blog", "article", "news", "goodreads", "pocket", "reader"],
+};
+
+async function getTargetTabGroups() {
+  const stored = await chrome.storage.local.get(TARGET_TAB_GROUPS_STORAGE_KEY);
+  const groups = stored[TARGET_TAB_GROUPS_STORAGE_KEY];
+  if (Array.isArray(groups) && groups.length > 0) {
+    return groups;
+  }
+  return [...DEFAULT_TARGET_TAB_GROUPS];
+}
+
+async function saveTargetTabGroups(groups) {
+  const cleaned = [];
+  const seen = new Set();
+  for (const group of groups) {
+    const trimmed = String(group || "").trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+  }
+  await chrome.storage.local.set({ [TARGET_TAB_GROUPS_STORAGE_KEY]: cleaned });
+  return cleaned;
+}
+
+const COMMAND_STOPWORDS = new Set([
+  "find", "search", "switch", "open", "go", "to", "close", "kill", "remove",
+  "the", "my", "a", "an", "tab", "tabs", "all", "for", "me", "please", "with",
+]);
+
+function tokenizeText(value = "") {
+  const raw = normalize(value)
+    .split(/[^a-z0-9]+/)
+    .filter(token => token.length > 1);
+  const meaningful = raw.filter(token => !COMMAND_STOPWORDS.has(token));
+  return meaningful.length > 0 ? meaningful : raw;
+}
+
+function expandQueryTerms(query = "") {
+  const tokens = tokenizeText(query);
+  const expanded = new Set(tokens);
+  for (const token of tokens) {
+    const related = TOPIC_KEYWORDS[token];
+    if (related) {
+      for (const term of related) expanded.add(term);
+    }
+  }
+  return { tokens, expanded: Array.from(expanded) };
+}
+
+function scoreTabMatch(tab, query = "") {
+  const normalizedQuery = normalize(query);
+  if (!normalizedQuery) return 0;
+
+  const title = normalize(tab.title || "");
+  const url = normalize(tab.url || "");
+  const domain = normalize(getDomain(tab.url || ""));
+  const combined = `${title} ${domain} ${url}`;
+
+  let score = 0;
+  if (title === normalizedQuery || domain === normalizedQuery) score += 100;
+  if (title.includes(normalizedQuery)) score += 60;
+  if (domain.includes(normalizedQuery)) score += 50;
+  if (url.includes(normalizedQuery)) score += 30;
+
+  const { tokens, expanded } = expandQueryTerms(query);
+  let directHits = 0;
+  for (const token of tokens) {
+    if (combined.includes(token)) {
+      directHits++;
+      score += 20;
+    }
+  }
+  if (tokens.length > 1 && directHits === tokens.length) {
+    score += 25;
+  }
+
+  for (const term of expanded) {
+    if (!tokens.includes(term) && combined.includes(term)) {
+      score += 12;
+    }
+  }
+
+  return score;
+}
+
+async function getFocusedNormalWindow() {
+  const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
+  return windows.find(window => window.focused) || windows[0] || null;
+}
+
+async function executeBrowserActionSearch(query = "") {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    setStatus("Type what tab you want to find first.", false, true);
+    return;
+  }
+
+  const focusedWin = await getFocusedNormalWindow();
+  const tabs = await chrome.tabs.query({});
+
+  const ranked = tabs
+    .filter(tab => tab.id && tab.url)
+    .map(tab => ({ tab, score: scoreTabMatch(tab, trimmed) }))
+    .filter(entry => entry.score > 0)
+    .sort((a, b) =>
+      b.score - a.score
+      || Number(b.tab.windowId === focusedWin?.id) - Number(a.tab.windowId === focusedWin?.id)
+      || (b.tab.lastAccessed || 0) - (a.tab.lastAccessed || 0)
+    );
+
+  const best = ranked[0]?.tab;
+  if (!best) {
+    setStatus(`No tab found matching "${trimmed}".`, false, true);
+    return;
+  }
+
+  await chrome.runtime.sendMessage({
+    type: "SWITCH_TAB_BY_ID",
+    tabId: best.id,
+    windowId: best.windowId,
+  });
+  closePopup();
+}
+
+async function executeBrowserActionClose(query = "") {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    setStatus("Type which tabs you want to close first.", false, true);
+    return;
+  }
+
+  const focusedWin = await getFocusedNormalWindow();
+  if (!focusedWin) {
+    setStatus("No browser window found.", false, true);
+    return;
+  }
+
+  const tabs = await chrome.tabs.query({ windowId: focusedWin.id });
+  const normalized = normalize(trimmed);
+
+  let toClose = [];
+  if (normalized === "all" || normalized === "all tabs") {
+    toClose = tabs.filter(tab => tab.id && !tab.pinned);
+  } else {
+    toClose = tabs.filter(tab => tab.id && scoreTabMatch(tab, trimmed) >= 12);
+  }
+
+  const tabIds = toClose.map(tab => tab.id);
+  if (!tabIds.length) {
+    setStatus(`No tabs matched "${trimmed}".`, false, true);
+    return;
+  }
+
+  await chrome.tabs.remove(tabIds);
+  await loadResults();
+  setStatus(`Closed ${tabIds.length} tab${tabIds.length === 1 ? "" : "s"}.`);
+}
+
+async function showOrganizeTabsPanel(statusMessage = "") {
+  const focusedWin = await getFocusedNormalWindow();
+  if (!focusedWin) {
+    setStatus("No browser window found.", false, true);
+    return;
+  }
+
+  const [tabs, tabGroups, targetGroups] = await Promise.all([
+    chrome.tabs.query({ windowId: focusedWin.id }),
+    chrome.tabGroups.query({ windowId: focusedWin.id }),
+    getTargetTabGroups(),
+  ]);
+
+  const existingGroupMap = new Map(tabGroups.map(group => [group.id, group]));
+  const ungroupedTabs = tabs.filter(tab => tab.id && tab.groupId === -1);
+  const groupedTabs = tabs.filter(tab => tab.id && tab.groupId !== -1);
+
+  searchBar.style.borderRadius = "30px 30px 0 0";
+  filterMenu.hidden = true;
+  results.style.display = "block";
+
+  const targetChipsHtml = targetGroups.length
+    ? targetGroups.map(name => `<span class="group-chip">${escapeHtml(name)}</span>`).join("")
+    : `<span class="organize-empty-note">No target groups configured yet.</span>`;
+
+  const existingGroupsHtml = tabGroups.length
+    ? tabGroups.map(group => {
+        const count = groupedTabs.filter(tab => tab.groupId === group.id).length;
+        const label = group.title || "Unnamed Group";
+        return `<span class="group-chip is-existing">${escapeHtml(label)} <em>${count}</em></span>`;
+      }).join("")
+    : `<span class="organize-empty-note">None (all tabs ungrouped)</span>`;
+
+  const ungroupedHtml = ungroupedTabs.length
+    ? ungroupedTabs.map(tab => `
+        <div class="organize-tab-item">
+          <span class="organize-tab-title">${escapeHtml(tab.title || getDomain(tab.url) || "Untitled Tab")}</span>
+          <span class="organize-tab-domain">${escapeHtml(getDomain(tab.url))}</span>
+        </div>
+      `).join("")
+    : `<div class="organize-empty-note">All tabs in this window are already in groups.</div>`;
+
+  results.innerHTML = `
+    <section class="tool-panel organize-panel" aria-label="Organize Tabs">
+      <div class="tool-panel-header">
+        <span class="result-glyph ai"><i class="fa-solid fa-layer-group"></i></span>
+        <span>
+          <span class="tool-panel-title">Organize Tabs</span>
+          <span class="tool-panel-subtitle">Distribute ungrouped tabs into your target groups (existing groups stay intact)</span>
+        </span>
+      </div>
+
+      ${statusMessage ? `<div class="organize-status-banner">${escapeHtml(statusMessage)}</div>` : ""}
+
+      <div class="organize-section">
+        <div class="organize-section-header">
+          <span>Target Tab Groups</span>
+          <button class="organize-link-button" id="organize-open-settings" type="button">
+            <i class="fa-solid fa-sliders"></i> Tab Group Settings
+          </button>
+        </div>
+        <div class="group-chip-list">${targetChipsHtml}</div>
+      </div>
+
+      <div class="organize-section">
+        <div class="organize-section-header">
+          <span>Existing Groups (Preserved)</span>
+        </div>
+        <div class="group-chip-list">${existingGroupsHtml}</div>
+      </div>
+
+      <div class="organize-section">
+        <div class="organize-section-header">
+          <span>Ungrouped Tabs (${ungroupedTabs.length})</span>
+        </div>
+        <div class="organize-tabs-list">${ungroupedHtml}</div>
+      </div>
+
+      <div class="tool-actions">
+        <button class="tool-button" id="organize-run-btn" type="button" ${ungroupedTabs.length === 0 || (targetGroups.length === 0 && tabGroups.length === 0) ? "disabled" : ""}>
+          <i class="fa-solid fa-wand-magic-sparkles"></i> Organize Ungrouped Tabs
+        </button>
+        <button class="tool-button" id="organize-settings-btn" type="button">
+          <i class="fa-solid fa-sliders"></i> Modify Tab Groups
+        </button>
+      </div>
+    </section>
+  `;
+
+  const openSettings = () => showTabGroupSettingsPanel(true);
+  document.getElementById("organize-open-settings")?.addEventListener("click", openSettings);
+  document.getElementById("organize-settings-btn")?.addEventListener("click", openSettings);
+  document.getElementById("organize-run-btn")?.addEventListener("click", async () => {
+    const summary = await organizeUngroupedTabs(focusedWin, ungroupedTabs, existingGroupMap, targetGroups);
+    await loadResults();
+    await showOrganizeTabsPanel(summary);
+  });
+}
+
+async function organizeUngroupedTabs(targetWin, ungroupedTabs, existingGroupMap, targetGroups) {
+  const candidateNames = [];
+  const existingByLower = new Map();
+
+  for (const group of existingGroupMap.values()) {
+    const title = (group.title || "").trim();
+    if (!title) continue;
+    existingByLower.set(title.toLowerCase(), group);
+    candidateNames.push(title);
+  }
+
+  for (const targetName of targetGroups) {
+    if (!existingByLower.has(targetName.toLowerCase()) && !candidateNames.some(n => n.toLowerCase() === targetName.toLowerCase())) {
+      candidateNames.push(targetName);
+    }
+  }
+
+  if (!candidateNames.length || !ungroupedTabs.length) {
+    return "No ungrouped tabs or target groups available.";
+  }
+
+  const assignments = new Map();
+  let matchedCount = 0;
+
+  for (const tab of ungroupedTabs) {
+    let bestGroup = "";
+    let bestScore = 0;
+
+    for (const groupName of candidateNames) {
+      const score = scoreTabMatch(tab, groupName);
+      if (score > bestScore) {
+        bestScore = score;
+        bestGroup = groupName;
+      }
+    }
+
+    if (bestGroup && bestScore >= 12) {
+      if (!assignments.has(bestGroup)) assignments.set(bestGroup, []);
+      assignments.get(bestGroup).push(tab.id);
+      matchedCount++;
+    }
+  }
+
+  if (!matchedCount) {
+    return "No ungrouped tabs matched your target groups.";
+  }
+
+  for (const [groupName, tabIds] of assignments.entries()) {
+    const existingGroup = existingByLower.get(groupName.toLowerCase());
+    if (existingGroup) {
+      await chrome.tabs.group({
+        tabIds,
+        groupId: existingGroup.id,
+      });
+    } else {
+      const groupId = await chrome.tabs.group({
+        tabIds,
+        createProperties: { windowId: targetWin.id },
+      });
+      await chrome.tabGroups.update(groupId, {
+        title: groupName,
+        color: getGroupColor(groupName),
+      });
+    }
+  }
+
+  return `Distributed ${matchedCount} ungrouped tab${matchedCount === 1 ? "" : "s"} into ${assignments.size} group${assignments.size === 1 ? "" : "s"}.`;
+}
+
+async function showTabGroupSettingsPanel(returnToOrganize = false) {
+  let groups = await getTargetTabGroups();
+
+  const renderSettings = () => {
+    searchBar.style.borderRadius = "30px 30px 0 0";
+    filterMenu.hidden = true;
+    results.style.display = "block";
+
+    const chipsHtml = groups.length
+      ? groups.map((name, index) => `
+          <span class="group-chip">
+            <span>${escapeHtml(name)}</span>
+            <button class="group-chip-remove" type="button" data-index="${index}" aria-label="Remove ${escapeHtml(name)}">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </span>
+        `).join("")
+      : `<span class="organize-empty-note">No target tab groups configured. Add one below.</span>`;
+
+    results.innerHTML = `
+      <section class="tool-panel settings-panel" aria-label="Tab Group Settings">
+        <div class="tool-panel-header">
+          <span class="result-glyph tool"><i class="fa-solid fa-sliders"></i></span>
+          <span>
+            <span class="tool-panel-title">Tab Group Settings</span>
+            <span class="tool-panel-subtitle">Choose which tab groups Tabi distributes ungrouped tabs into without moving existing groups.</span>
+          </span>
+        </div>
+
+        <div class="group-chip-list">${chipsHtml}</div>
+
+        <div class="settings-add-row">
+          <input class="settings-input" id="tab-group-add-input" type="text" placeholder="Add a tab group name (e.g. Finance, Travel)..." />
+          <button class="tool-button" id="tab-group-add-btn" type="button">
+            <i class="fa-solid fa-plus"></i> Add
+          </button>
+        </div>
+
+        <div class="tool-actions">
+          <button class="tool-button" id="tab-group-back-btn" type="button">
+            <i class="fa-solid fa-arrow-left"></i> ${returnToOrganize ? "Back to Organize" : "Organize Tabs"}
+          </button>
+          <button class="tool-button" id="tab-group-reset-btn" type="button">
+            <i class="fa-solid fa-rotate-left"></i> Reset Defaults
+          </button>
+        </div>
+      </section>
+    `;
+
+    const addInput = document.getElementById("tab-group-add-input");
+    const addGroup = async () => {
+      const value = addInput?.value.trim();
+      if (!value) return;
+      groups = await saveTargetTabGroups([...groups, value]);
+      renderSettings();
+      document.getElementById("tab-group-add-input")?.focus();
+    };
+
+    document.getElementById("tab-group-add-btn")?.addEventListener("click", addGroup);
+    addInput?.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addGroup();
+      }
+    });
+
+    results.querySelectorAll(".group-chip-remove").forEach(button => {
+      button.addEventListener("click", async () => {
+        const idx = Number(button.dataset.index);
+        groups = await saveTargetTabGroups(groups.filter((_, index) => index !== idx));
+        renderSettings();
+      });
+    });
+
+    document.getElementById("tab-group-reset-btn")?.addEventListener("click", async () => {
+      groups = await saveTargetTabGroups(DEFAULT_TARGET_TAB_GROUPS);
+      renderSettings();
+    });
+
+    document.getElementById("tab-group-back-btn")?.addEventListener("click", () => {
+      showOrganizeTabsPanel();
+    });
+
+    addInput?.focus();
+  };
+
+  renderSettings();
+}
+
 async function executeAiCommand(prompt) {
   if (!prompt) return;
 
@@ -2364,38 +2641,35 @@ function setActiveFilter(nextFilter) {
 }
 
 function renderFilterMenu() {
-  filterMenu.innerHTML = FILTERS.map(filter => `
+  const filterButtons = FILTERS.map(filter => `
     <button type="button" data-filter="${filter.value}">
       <i class="fa-solid ${filter.icon}"></i>
       <span>${filter.label}</span>
     </button>
   `).join("");
 
+  filterMenu.innerHTML = `
+    ${filterButtons}
+    <button type="button" data-action="help" aria-label="Help" title="Help">
+      <i class="fa-solid fa-circle-info"></i>
+    </button>
+  `;
+
   filterMenu.querySelectorAll("button").forEach(button => {
     button.addEventListener("mousedown", event => {
       event.preventDefault();
       filterMenu.hidden = true;
-      setActiveFilter(button.dataset.filter);
+      if (button.dataset.action === "help") {
+        showHelpPanel();
+      } else {
+        setActiveFilter(button.dataset.filter);
+      }
       input.focus();
     });
   });
 }
 
 function handleKeyboard(event) {
-  if (renameState) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      commitRename();
-    }
-
-    if (event.key === "Escape") {
-      event.preventDefault();
-      cancelRename();
-    }
-
-    return;
-  }
-
   if (event.key === "ArrowDown") {
     event.preventDefault();
     selectedIndex = visibleResults.length ? (selectedIndex + 1) % visibleResults.length : 0;
@@ -2415,7 +2689,7 @@ function handleKeyboard(event) {
 
   if (event.key === "Escape") {
     event.preventDefault();
-    window.parent.postMessage({ type: "TABI_CLOSE" }, "*");
+    closePopup();
   }
 }
 
@@ -2424,11 +2698,14 @@ function init() {
 
   renderFilterMenu();
   setActiveFilter(DEFAULT_FILTER);
-  input.placeholder = "Search tabs, bookmarks, or the web...";
+  filterMenu.hidden = false;
+  updatePanelShape();
+  input.placeholder = "Search tabs, bookmarks, math/units, or pick an action →";
   input.addEventListener("input", () => {
-    if (renameState) return;
     selectedIndex = 0;
+    filterMenu.hidden = !(activeFilter === "all" && !input.value.trim());
     renderResults();
+    updatePanelShape(visibleResults.length > 0);
   });
   input.addEventListener("keydown", handleKeyboard);
 

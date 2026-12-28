@@ -1,62 +1,59 @@
 # Tabi
 
 ## TL;DR
-Tabi is a lightweight Chrome extension for fast tab switching and universal Chrome search. Press one shortcut to jump to recent tabs, search open tabs, open bookmarks, launch common Chrome pages, ask AI for browser actions, or fall back to a Google search.
-
-## GitHub
-[https://github.com/umairx25/Tabi](https://github.com/umairx25/Tabi)
+Tabi is a 100% client-side browser command bar, providing a quick, simple for fast tab switching, bookmark search, quick utilities, and local browser actions. Press `Cmd+K` (macOS) or `Ctrl+Shift+K` (Windows/Linux) to open the popup.
 
 Demo: [YouTube walkthrough](https://www.youtube.com/watch?v=gLh0bX87wIg)
 
-## Tech Stack
-- **JavaScript / Chrome Extension Manifest V3**: Powers the browser overlay, keyboard shortcut, tab/bookmark access, local recent-tab tracking, and tab switching directly inside Chrome.
-- **HTML/CSS**: Implements the injected Spotlight-style search UI and static landing page.
-- **FastAPI / pydantic-ai**: Powers the explicit `Ask AI` category for browser actions such as organizing, generating, finding, or closing tabs.
-- **SheetDB**: Stores waitlist submissions from the landing page.
+## Features
+- **Universal Search:** Search open tabs across windows, bookmarks, and built-in browser pages (Settings, History, Downloads, Extensions, Passwords, Flags, etc.), or fall back to Google search / direct URL navigation.
+- **Filter Menu & Help:** Opens directly to the category filter menu (`All`, `Tabs`, `Bookmarks`, `Tools`, `Web`, `Actions`, and `Help`) so you can narrow results or view a quick guide immediately.
+- **Actions:**
+  - **Find / Switch Tab:** Jump straight to the best matching open tab using local keyword and topic matching.
+  - **Close Tabs:** Close open tabs matching a query or topic.
+  - **Organize Tabs:** Organize ungrouped tabs across a selected set of tab groups you set without disturbing existing groups.
+  - **Tab Group Settings:** Customize the target tab groups Tabi distributes ungrouped tabs into.
+- **Persistent Tab Renaming:** Right-click any webpage and choose **Rename tab…** to set a custom tab title that persists across reloads.
+- **Quick Tools:**
+  - **Color Picker:** Native eyedropper with HEX, RGB, HSL, and CSS copy buttons.
+  - **QR Code Generator:** Generate and download PNG QR codes for any text or URL.
+  - **Word Counter:** Live word, character, and sentence counts.
+  - **Full Page Screenshot:** Capture and download a full-page stitched PNG.
+- **Inline Evaluators:** Instant math (`2 * (3 + 4)`), unit conversions (`10 km to mi`), color conversions (`#00ff99 to rgb`), and live currency conversions (`100 usd to eur`).
 
 ## Architecture
-Tabi is split into three active parts:
+1. **Browser Extension (`extension/`)**
+   - `manifest.json` / `popup.html` — Native Manifest V3 popup UI (works on `chrome://` and restricted pages).
+   - `popup.js` — Search ranking, filter menu, Browser Actions, Organize Tabs & Tab Group Settings, Help panel, quick tools, and inline evaluators.
+   - `background.js` — Keyboard shortcut (`open-command-bar`), cross-window tab switching, recent-tab tracking, visible tab capture, and the `"Rename tab…"` context menu.
+   - `tab-renamer.js` — Content script that prompts for and reapplies custom tab titles across page reloads.
+   - `content.js` — On-demand script injected for full-page screenshot scrolling
 
-1. **Chrome extension (`extension/`)**
-   - `content.js` injects a Shadow DOM overlay into the current page.
-   - `background.js` listens for toolbar clicks and `Cmd+K` / `Ctrl+Shift+K`, toggles the overlay, handles cross-window tab switching, and tracks most-recently-used tabs locally.
-   - `popup.js` renders the search experience, ranks local results, groups results by hierarchy section, executes selected Chrome actions, and routes `Ask AI` queries to the backend.
+### Automated Extension Releases
 
-2. **Backend API (`backend/`)**
-   - `app.py` exposes `POST /agent`.
-   - `main.py` runs the AI agent and returns structured actions.
-   - `schemas.py` defines the allowed browser action payloads.
+  • Triggers: Pushing a tag matching v* (e.g., git tag v0.3.0 && git push origin v0.3.0) or running manually via workflow_dispatch.
+  • build job: Syncs "version" in extension/manifest.json and extension/manifest.firefox.json from the tag, packages tabi-chrome.zip and tabi-firefox.xpi, uploads workflow
+  artifacts, and creates a GitHub Release with both files attached.
+  • publish-chrome job: Uploads and auto-publishes tabi-chrome.zip via chrome-webstore-upload-cli when enabled.
+  • publish-firefox job: Submits extension/dist/firefox to Firefox Add-ons (AMO) via web-ext sign --channel listed when enabled.
 
-3. **Landing page (`landing-page/`)**
-   - Static product/waitlist page and privacy policy.
-   - `waitlist.js` handles email capture.
+  ### Required GitHub Repo Settings
 
-Data flow:
+  Add these under Settings → Secrets and variables → Actions:
 
-```text
-Shortcut or toolbar click
-  -> content.js overlay
-  -> popup.js local search index
-  -> grouped results for Recent, Open Tabs, Bookmarks, Chrome, Web Search, and Ask AI
-  -> selected local result opens or switches locally with Chrome APIs
-  -> selected Ask AI result posts browser context to POST /agent
-  -> structured AI action executes locally in Chrome
-```
+  • Chrome Web Store:
+      • Variable: ENABLE_CHROME_PUBLISH = true
+      • Secrets: CHROME_EXTENSION_ID, CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN
+  • Firefox Add-ons (AMO):
+      • Variable: ENABLE_FIREFOX_PUBLISH = true
+      • Secrets: AMO_JWT_ISSUER, AMO_JWT_SECRET
 
-## Current Features
-- Shows the five most recently used tabs before the user types.
-- Searches open tabs across Chrome windows by title, URL, and domain.
-- Searches Chrome bookmarks from the same input.
-- Opens built-in Chrome destinations such as Settings, History, Downloads, Extensions, Passwords, Clear Browsing Data, Flags, and the Chrome Web Store.
-- Groups visible results under hierarchy sections so bookmarks, open tabs, Chrome pages, and web fallback results are visually separated.
-- Includes a compact search-type selector on the right side of the search bar, without a dedicated Chrome filter.
-- Provides a Google fallback result for typed queries.
-- Provides an explicit Ask AI category for AI browser actions.
+## Installation (Chrome)
+1. Open `chrome://extensions`.
+2. Enable **Developer mode**.
+3. Click **Load unpacked** and select the `extension/` folder.
 
-## Notes
-- Search and ranking are deterministic and local unless the user selects an `Ask AI` result.
-- Persistent tab aliases and history search are proposal items for a later pass.
-- The extension still uses broad host access for overlay injection across pages; permission scoping should be revisited before Chrome Web Store submission.
-
-## Status
-In Progress
+## Firefox
+- Build the Firefox package with `sh extension/build-firefox.sh`.
+- In Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `extension/dist/tabi-firefox.xpi` (or `extension/dist/firefox/manifest.json`).
+- Requires Firefox 140 or newer (`Cmd+Shift+K` on macOS).

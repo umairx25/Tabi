@@ -13,61 +13,6 @@ script injection, including displaying and removing the overlay.
   let overlayEl = null;
   let shadow = null;
   let overlayTemporarilyHidden = false;
-  let titleObserver = null;
-  let activeAlias = "";
-  let lastNaturalTitle = document.title;
-
-  function normalizeUrlForAlias(url = "") {
-    try {
-      const parsed = new URL(url);
-      parsed.hash = "";
-      return parsed.href;
-    } catch {
-      return url;
-    }
-  }
-
-  async function applyStoredAlias() {
-    const aliasKey = normalizeUrlForAlias(window.location.href);
-    const { tabAliasesByUrl = {} } = await chrome.storage.local.get("tabAliasesByUrl");
-    const alias = tabAliasesByUrl[aliasKey]?.alias || "";
-    applyAlias(alias);
-  }
-
-  function applyAlias(alias, fallbackTitle = "") {
-    if (activeAlias && document.title !== activeAlias) {
-      lastNaturalTitle = document.title;
-    } else if (!activeAlias && document.title) {
-      lastNaturalTitle = document.title;
-    }
-
-    activeAlias = alias || "";
-
-    if (titleObserver) {
-      titleObserver.disconnect();
-      titleObserver = null;
-    }
-
-    if (!activeAlias) {
-      const restoredTitle = fallbackTitle || lastNaturalTitle;
-      if (restoredTitle) document.title = restoredTitle;
-      return;
-    }
-
-    document.title = activeAlias;
-    titleObserver = new MutationObserver(() => {
-      if (activeAlias && document.title !== activeAlias) {
-        document.title = activeAlias;
-      }
-    });
-    titleObserver.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-  }
-
-  applyStoredAlias();
 
 /* Creates the overlay injected into the DOM*/
   function createOverlay() {
@@ -374,10 +319,6 @@ script injection, including displaying and removing the overlay.
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === "tabi_TOGGLE") {
       toggleOverlay();
-    }
-
-    if (msg?.type === "TABI_APPLY_ALIAS") {
-      applyAlias(msg.alias || "", msg.originalTitle || "");
     }
 
     if (msg?.type === "TABI_CAPTURE_FULL_PAGE") {

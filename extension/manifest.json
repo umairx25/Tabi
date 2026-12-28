@@ -6,43 +6,35 @@
   "permissions": [
     "tabs",
     "tabGroups",
-    "windows",
     "scripting",
     "bookmarks",
     "storage",
-    "clipboardWrite"
+    "contextMenus",
+    "activeTab"
   ],
 
-  "host_permissions": ["https://tabi-api-10z9.onrender.com"],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
   "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["tab-renamer.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "action": {
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     },
+    "default_popup": "popup.html",
     "default_title": "Tabi"
   },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [{
-    "resources": [
-      "popup.html",
-      "popup.js",
-      "style.css"
-    ],
-    "matches": ["<all_urls>"]
-  }],
   "commands": {
     "open-command-bar": {
       "suggested_key": {
